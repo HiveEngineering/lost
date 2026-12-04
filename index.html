@@ -686,7 +686,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 button,input,select,textarea{font:inherit;color:inherit}
 svg{display:block}
 [hidden]{display:none!important}
-.muted{color:var(--mute)}.small{font-size:13px}.err{color:var(--red);min-height:1.2em}
+.muted{color:var(--mute)}code{overflow-wrap:anywhere;font-size:12px}.small{font-size:13px}.err{color:var(--red);min-height:1.2em}
 h3{font-size:15px;margin:18px 0 8px;color:var(--mute);font-weight:600}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
@@ -787,6 +787,7 @@ a.btn{text-decoration:none;color:inherit}
 .row2,.row3{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.row3{grid-template-columns:.7fr 1fr 1fr}
 .opt{display:flex;gap:12px;align-items:flex-start;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .opt input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--blue);flex:none}
+.ovrow .opt{align-items:center}.ovrow .opt span{flex:1}.ovop{width:100%;accent-color:var(--blue);margin:2px 0 8px}
 .opt b{display:block;font-weight:650}.opt small{display:block;color:var(--mute);font-size:13px}
 .seg{display:flex;background:var(--chip);border-radius:12px;padding:4px;gap:4px;margin-bottom:6px}
 .seg button{flex:1;border:0;background:none;border-radius:9px;min-height:40px;font-weight:650}
@@ -987,7 +988,7 @@ const GEOID_B64="UQVRBVEFUQVRBVEFUQVRBVEFUQVRBVEFUQVRBVEFUQVRBVEFUQVRBVEFUQVRBVE
 <script>
 /* Lost? – core: helpers, settings, storage, geodesy, formats, dialogs */
 'use strict';
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1006,7 +1007,7 @@ const DEFAULTS = {
   fields: ['speed', 'ele', 'trkdist', 'acc'],
   base: 'otm', hill: '', hillOp: 0.55, over: {}, overOp: {},
   trackColor: '#e6194b', followZoom: 16, arriveDist: 15,
-  custom: [], cacheViewed: true
+  custom: [], services: [], cacheViewed: true
 };
 const S = Object.assign({}, DEFAULTS);
 try { Object.assign(S, JSON.parse(localStorage.getItem('lost-settings') || '{}')); } catch (e) { }
@@ -1546,6 +1547,7 @@ const OVERLAYS = {
 const HILLS = { hrdem: 'Lidar bare earth (NRCan HRDEM)', hrdemdsm: 'Lidar surface (NRCan HRDEM)', esrihill: 'Esri World Hillshade', usgshill: 'USGS 3DEP (US)' };
 
 function customSources() {
+  registerServices();
   for (const c of S.custom || []) {
     const id = 'cu_' + c.id;
     const url = c.type === 'wms' ? wms(c.url.split('?')[0], c.layers || '', '') : xyz(c.url);
@@ -1618,7 +1620,8 @@ function layerSheet() {
    <label class="fld"><span>Hillshade overlay</span><select id="ls-hill"><option value="">None</option>${Object.entries(HILLS).map(([k, n]) => `<option value="${k}" ${S.hill === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
    <label class="fld"><span>Hillshade strength <output id="ls-hop">${Math.round(S.hillOp * 100)}%</output></span><input type="range" id="ls-hillop" min="0.1" max="1" step="0.05" value="${S.hillOp}"></label>
    <h3>Overlays</h3>
-   ${Object.entries(OVERLAYS).map(([k, o]) => `<label class="opt chk"><input type="checkbox" data-ov="${k}" ${S.over[k] ? 'checked' : ''}><span><b>${esc(o.name)}</b>${o.note ? `<small>${esc(o.note)}</small>` : ''}</span></label>`).join('')}
+   ${Object.entries(OVERLAYS).map(([k, o]) => `<div class="ovrow"><label class="opt chk"><input type="checkbox" data-ov="${k}" ${S.over[k] ? 'checked' : ''}><span><b>${esc(o.name)}</b>${o.note ? `<small>${esc(o.note)}</small>` : ''}</span>${o.svc ? `<button class="ib" data-rmsvc="${o.svc}" aria-label="Remove map service">${ICON.x}</button>` : ''}</label><input type="range" class="ovop" data-opk="${k}" min="0.1" max="1" step="0.05" value="${S.overOp[k] != null ? S.overOp[k] : o.op}" aria-label="${esc(o.name)} opacity" ${S.over[k] ? '' : 'hidden'}></div>`).join('')}
+   <button class="btn wide" id="ls-rest">${ICON.plus} Add an ArcGIS REST map service</button>
    <h3>My data on the map</h3>
    <label class="opt chk"><input type="checkbox" id="ls-trk" ${ST.hideTrk ? '' : 'checked'}><span><b>Tracks</b></span></label>
    <label class="opt chk"><input type="checkbox" id="ls-wpt" ${ST.hideWpt ? '' : 'checked'}><span><b>Pins</b></span></label>
@@ -1626,14 +1629,19 @@ function layerSheet() {
    <p class="muted small">Lidar layers show only where NRCan has lidar coverage (most of the Maritimes). Maps you look at are kept for offline use; to save a whole area, use More → Offline maps.</p>`;
   sheet('Map layers', html, {
     init(w) {
-      w.addEventListener('click', e => { const b = e.target.closest('.seg button'); if (!b) return; $$('.seg button', w).forEach(x => x.classList.toggle('on', x === b)); $$('.grp', w).forEach(g => g.hidden = g.dataset.g !== b.dataset.g); });
+      w.addEventListener('click', async e => {
+        const rm = e.target.closest('[data-rmsvc]');
+        if (rm) { e.preventDefault(); const s = (S.services || []).find(x => x.id === rm.dataset.rmsvc); if (s && await confirmBox('Remove map service', `Remove “${esc(s.name)}” from the map layers?`, 'Remove', true)) { S.services = S.services.filter(x => x !== s); delete S.over['svc_' + s.id]; if (S.base === 'svc_' + s.id) S.base = 'otm'; saveSettings(); registerServices(); applyBase(); rm.closest('.ovrow').remove(); } return; }
+        if (e.target.closest('#ls-rest')) { SHEETS[SHEETS.length - 1].close(); setTimeout(() => restDialog(), 250); return; }
+        const b = e.target.closest('.seg button'); if (!b) return; $$('.seg button', w).forEach(x => x.classList.toggle('on', x === b)); $$('.grp', w).forEach(g => g.hidden = g.dataset.g !== b.dataset.g); });
       const gOn = SOURCES[S.base] && SOURCES[S.base].grp; if (gOn) { const b = $(`.seg button[data-g="${gOn}"]`, w); b && b.click(); }
       w.addEventListener('change', e => {
         const t = e.target;
         if (t.name === 'base') { S.base = t.value; }
         else if (t.id === 'ls-hill') S.hill = t.value;
         else if (t.id === 'ls-hillop') { S.hillOp = +t.value; $('#ls-hop', w).textContent = Math.round(S.hillOp * 100) + '%'; }
-        else if (t.dataset.ov) S.over[t.dataset.ov] = t.checked;
+        else if (t.dataset.ov) { S.over[t.dataset.ov] = t.checked; const r = $(`[data-opk="${t.dataset.ov}"]`, w); if (r) r.hidden = !t.checked; }
+        else if (t.dataset.opk) { S.overOp[t.dataset.opk] = +t.value; saveSettings(); applyBase(); return; }
         else if (t.id === 'ls-trk') { ST.hideTrk = !t.checked; saveState(); drawTracks(); return; }
         else if (t.id === 'ls-wpt') { ST.hideWpt = !t.checked; saveState(); drawWpts(); return; }
         else if (t.id === 'ls-imp') { ST.hideImp = !t.checked; saveState(); drawImports(); return; }
@@ -2758,7 +2766,8 @@ async function layerView(id) {
     <label class="fld"><span>Labels</span><select id="lv-lab"><option value="">No labels</option>${keys.map(k => `<option ${st.label === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
     <div class="btnrow"><button class="btn sm" data-a="zoom">Zoom to layer</button><button class="btn sm" data-a="vis">${ly.hidden ? 'Show' : 'Hide'}</button>
     ${types.Point ? '<button class="btn sm" data-a="wpts">Copy points to my pins</button>' : ''}${types.LineString ? '<button class="btn sm" data-a="trks">Copy lines to my tracks</button>' : ''}
-    <button class="btn sm" data-a="ren">Rename</button></div>`;
+    ${ly.src && ly.src.url ? '<button class="btn sm" data-a="reload">Reload from server</button>' : ''}<button class="btn sm" data-a="ren">Rename</button></div>
+    ${ly.src && ly.src.url ? `<p class="muted small">From ${esc(ly.src.url)}${ly.src.bbox ? ' (map view at download time)' : ''}${ly.src.where && ly.src.where !== '1=1' ? ' where ' + esc(ly.src.where) : ''}</p>` : ''}`;
   const v = await sheet(ly.name, html, {
     buttons: [{ label: 'Delete layer', value: 'del', cls: 'danger' }, { label: 'Done', value: null, cls: 'pri' }],
     init(el, done) {
@@ -2776,6 +2785,7 @@ async function layerView(id) {
         if (!a) return;
         if (a.dataset.a === 'zoom') { done(null); go('map'); setFollow(false); map.fitBounds(ly.bounds, { padding: [30, 30], maxZoom: 17 }); }
         if (a.dataset.a === 'vis') { ly.hidden = !ly.hidden; a.textContent = ly.hidden ? 'Show' : 'Hide'; await DB.put('layers', ly); drawImports(); renderData(); }
+        if (a.dataset.a === 'reload') { done(null); restRefresh(ly); }
         if (a.dataset.a === 'ren') { const n = await promptBox('Rename layer', 'Name', ly.name); if (n) { ly.name = n; await DB.put('layers', ly); renderData(); } }
         if (a.dataset.a === 'wpts') {
           let n = 0;
@@ -2909,6 +2919,191 @@ async function restoreAll(file) {
   } catch (e) { toast('Restore failed: ' + e.message, 5000); }
 }
 
+/* Lost? – ArcGIS REST services: browse a server, show map services on the map, download feature layers */
+'use strict';
+const restUrl = u => String(u || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+const tokQ = t => t ? '&token=' + encodeURIComponent(t) : '';
+async function restJSON(url, token) {
+  const r = await fetchT(url + (url.includes('?') ? '&' : '?') + 'f=json' + tokQ(token), 20000);
+  if (!r.ok) throw new Error('Server answered HTTP ' + r.status);
+  const txt = await r.text(); let j;
+  try { j = JSON.parse(txt); } catch (e) { throw new Error('Not an ArcGIS REST answer (is the address right?)'); }
+  if (j.error) throw new Error((j.error.message || 'Server error') + (j.error.code ? ` (${j.error.code})` : '') + (j.error.code === 499 || j.error.code === 498 ? ' – this service needs a token' : ''));
+  return j;
+}
+const svcKind = url => (url.match(/\/(MapServer|FeatureServer|ImageServer)(\/\d+)?$/i) || [])[1] || '';
+
+/* ---------- map services as map layers (base map or overlay) ---------- */
+function svcSource(s) {
+  let parts;
+  if (s.tiled) parts = [{ url: xyz(s.url + '/tile/{z}/{y}/{x}' + (s.token ? '?token=' + encodeURIComponent(s.token) : '')), max: s.max || 19 }];
+  else if (s.kind === 'ImageServer') parts = [{ url: (z, x, y) => `${s.url}/exportImage?bbox=${tileBBox(z, x, y).map(v => v.toFixed(2)).join(',')}&bboxSR=3857&imageSR=3857&size=512,512&format=png32&transparent=true&f=image${tokQ(s.token)}`, max: 20 }];
+  else parts = [{ url: agsExport(s.url, (s.layers ? '&layers=' + encodeURIComponent(s.layers) : '') + tokQ(s.token)), max: 20 }];
+  return { grp: 'Services', name: s.name, note: s.url.replace(/^https?:\/\//, '').slice(0, 70), parts, bulk: true, attr: s.attr || s.name };
+}
+function registerServices() {
+  for (const k of Object.keys(SOURCES)) if (k.startsWith('svc_')) delete SOURCES[k];
+  for (const k of Object.keys(OVERLAYS)) if (k.startsWith('svc_')) delete OVERLAYS[k];
+  for (const s of S.services || []) {
+    SOURCES['svc_' + s.id] = svcSource(s);
+    OVERLAYS['svc_' + s.id] = { name: s.name, note: 'Map service', src: 'svc_' + s.id, op: 0.8, svc: s.id };
+  }
+}
+
+/* ---------- Esri JSON → GeoJSON (for servers without f=geojson) ---------- */
+function esriToGJ(j) {
+  const ringArea = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+  const geom = g => {
+    if (!g) return null;
+    if (isNum(g.x)) return { type: 'Point', coordinates: [g.x, g.y] };
+    if (g.points) return { type: 'MultiPoint', coordinates: g.points };
+    if (g.paths) return g.paths.length === 1 ? { type: 'LineString', coordinates: g.paths[0] } : { type: 'MultiLineString', coordinates: g.paths };
+    if (g.rings) {
+      const polys = [];
+      for (const r of g.rings) { if (ringArea(r) <= 0 || !polys.length) polys.push([r]); else polys[polys.length - 1].push(r); } // clockwise = outer ring
+      return polys.length === 1 ? { type: 'Polygon', coordinates: polys[0] } : { type: 'MultiPolygon', coordinates: polys };
+    }
+    return null;
+  };
+  return { type: 'FeatureCollection', features: (j.features || []).map(f => ({ type: 'Feature', properties: f.attributes || {}, geometry: geom(f.geometry) })).filter(f => f.geometry), exceededTransferLimit: j.exceededTransferLimit };
+}
+
+/* ---------- download features of one layer ---------- */
+const REST_MAX = 25000;
+async function restFeatures(layerUrl, info, opt, onProg) {
+  const per = Math.min(info.maxRecordCount || 1000, 2000);
+  const paging = !!(info.advancedQueryCapabilities && info.advancedQueryCapabilities.supportsPagination);
+  let geo = '';
+  if (opt.bbox) geo = `&geometry=${opt.bbox.map(v => v.toFixed(6)).join(',')}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects`;
+  const base = `${layerUrl}/query?where=${encodeURIComponent(opt.where || '1=1')}&outFields=*&returnGeometry=true&outSR=4326${geo}${tokQ(opt.token)}`;
+  const feats = []; let offset = 0, useGJ = true, truncated = false;
+  for (let guard = 0; guard < 200; guard++) {
+    const page = paging ? `&resultOffset=${offset}&resultRecordCount=${per}&orderByFields=${encodeURIComponent(info.objectIdField || 'OBJECTID')}` : '';
+    let gj;
+    try {
+      const r = await fetchT(base + page + '&f=' + (useGJ ? 'geojson' : 'json'), 60000);
+      const t = await r.text(); const j = JSON.parse(t);
+      if (j.error) throw new Error(j.error.message || 'query failed');
+      gj = useGJ ? j : esriToGJ(j);
+      if (useGJ && !j.features) throw new Error('no geojson');
+    } catch (e) {
+      if (useGJ) { useGJ = false; guard--; continue; } // older servers: ask for Esri JSON instead
+      throw e;
+    }
+    const more = gj.exceededTransferLimit || (gj.properties && gj.properties.exceededTransferLimit);
+    feats.push(...(gj.features || []).filter(f => f.geometry));
+    if (onProg) onProg(feats.length);
+    if (!more) break;
+    if (!paging || !(gj.features || []).length) { truncated = true; break; }
+    if (feats.length >= REST_MAX) { truncated = true; break; }
+    offset += (gj.features || []).length;
+  }
+  return { gj: { type: 'FeatureCollection', features: feats }, truncated };
+}
+
+/* ---------- the "Add a REST service" dialog ---------- */
+function restDialog(startUrl) {
+  let token = ST.restToken || '', info = null, url = '';
+  const html = `<p class="muted small">ArcGIS Server / ArcGIS Online REST address – a services folder, a MapServer, FeatureServer or ImageServer, or one layer, e.g.<br><code>https://…/arcgis/rest/services/Folder/Name/MapServer</code></p>
+    <label class="fld"><span>Service address</span><input id="rs-url" type="url" inputmode="url" placeholder="https://…/rest/services/…" value="${esc(startUrl || ST.restLast || '')}"></label>
+    <details><summary class="small">Secured service (token)</summary><label class="fld"><span>Token</span><input id="rs-tok" value="${esc(token)}"></label></details>
+    <button class="btn wide pri" id="rs-go">Connect</button>
+    <div id="rs-out"></div>`;
+  return sheet('Add a REST service', html, {
+    full: true,
+    init(w, done) {
+      const out = $('#rs-out', w);
+      const connect = async u => {
+        url = restUrl(u); token = $('#rs-tok', w).value.trim();
+        if (!/^https?:\/\//i.test(url)) { out.innerHTML = '<p class="err">Enter an address starting with https://</p>'; return; }
+        $('#rs-url', w).value = url; ST.restLast = url; ST.restToken = token; saveState();
+        out.innerHTML = '<p class="muted">Connecting…</p>';
+        try { info = await restJSON(url, token); } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p><p class="muted small">Check the address in a browser. Some servers only answer inside their own network.</p>`; return; }
+        render();
+      };
+      const render = () => {
+        const kind = svcKind(url), isLayer = /\/\d+$/.test(url);
+        let h = '';
+        if (info.folders || info.services) { // a services directory
+          h += `<h3>Folders and services</h3>`;
+          const root = url.replace(/\/rest\/services(\/.*)?$/i, '/rest/services');
+          h += (info.folders || []).map(f => `<button class="li" data-open="${esc(root + '/' + f)}">${ICON.layers}<div><b>${esc(f.split('/').pop())}</b><small>Folder</small></div></button>`).join('');
+          h += (info.services || []).map(s => `<button class="li" data-open="${esc(root + '/' + s.name + '/' + s.type)}">${ICON.map}<div><b>${esc(s.name.split('/').pop())}</b><small>${esc(s.type)}</small></div></button>`).join('');
+          if (!(info.folders || []).length && !(info.services || []).length) h += '<p class="muted">Nothing here.</p>';
+          out.innerHTML = h; return;
+        }
+        const name = info.documentInfo && info.documentInfo.Title || info.mapName || info.name || info.serviceDescription || url.split('/').slice(-2, -1)[0];
+        h += `<h3>${esc(String(name).slice(0, 80))}</h3>`;
+        if (info.description || info.serviceDescription) h += `<p class="muted small">${esc(String(info.description || info.serviceDescription).replace(/<[^>]+>/g, ' ').slice(0, 300))}</p>`;
+        if ((kind === 'MapServer' || kind === 'ImageServer') && !isLayer) h += `<button class="btn wide pri" id="rs-addmap">${ICON.map} Show this service on the map</button><p class="muted small">Adds it to the map layers list, as a base map or an overlay over aerials/topo. Map images you view are kept for offline use, and you can save an area under More → Offline maps.</p>`;
+        let layers = [];
+        if (isLayer) layers = [{ id: null, name: info.name, geometryType: info.geometryType, type: info.type }];
+        else if (info.layers) layers = info.layers.filter(l => !l.subLayerIds || !l.subLayerIds.length);
+        const feat = layers.filter(l => (l.type || 'Feature Layer') !== 'Raster Layer' && (l.geometryType || kind === 'FeatureServer'));
+        if (feat.length) {
+          h += `<h3>Download features (pins, lines, areas)</h3>
+            <label class="opt chk"><input type="checkbox" id="rs-view" checked><span><b>Only what is in the current map view</b><small>Untick to download the whole layer (up to ${REST_MAX.toLocaleString()} features)</small></span></label>
+            <label class="fld"><span>Filter (optional SQL where clause)</span><input id="rs-where" placeholder="e.g. STATUS = 'Active'"></label>`;
+          h += feat.map(l => `<div class="li"><div><b>${esc(l.name)}</b><small>${esc(String(l.geometryType || '').replace('esriGeometry', '') || 'layer')}</small></div><button class="btn sm" data-dl="${l.id == null ? '' : l.id}" data-n="${esc(l.name)}">${ICON.download} Download</button></div>`).join('');
+        } else if (kind !== 'ImageServer') h += '<p class="muted">No feature layers to download in this service.</p>';
+        h += '<p id="rs-st" class="muted"></p>';
+        out.innerHTML = h;
+      };
+      $('#rs-go', w).addEventListener('click', () => connect($('#rs-url', w).value));
+      $('#rs-url', w).addEventListener('keydown', e => { if (e.key === 'Enter') connect(e.target.value); });
+      w.addEventListener('click', async e => {
+        const o = e.target.closest('[data-open]'), dl = e.target.closest('[data-dl]');
+        if (o) connect(o.dataset.open);
+        if (e.target.closest('#rs-addmap')) {
+          let tiled = false, max = 19;
+          const ti = info.tileInfo;
+          if (info.singleFusedMapCache && ti && ti.spatialReference && [102100, 3857].includes(ti.spatialReference.latestWkid || ti.spatialReference.wkid) && ti.lods && ti.lods[0] && ti.lods[0].level === 0 && Math.abs(ti.lods[0].resolution - 156543.03) < 1) { tiled = true; max = ti.lods[ti.lods.length - 1].level; }
+          const nm = (info.documentInfo && info.documentInfo.Title) || info.mapName || info.name || url.split('/').slice(-2, -1)[0];
+          const s = { id: uid(), name: String(nm).slice(0, 60), url, kind: svcKind(url), tiled, max, token, attr: info.copyrightText ? String(info.copyrightText).replace(/<[^>]+>/g, '').slice(0, 120) : nm };
+          S.services = (S.services || []).concat([s]); S.over['svc_' + s.id] = true; saveSettings(); registerServices(); applyBase();
+          toast(`“${s.name}” added – it's on, as an overlay (Map layers to change)`, 4000);
+        }
+        if (dl) {
+          const lurl = dl.dataset.dl === '' ? url : url + '/' + dl.dataset.dl, st = $('#rs-st', w);
+          const b = map.getBounds(), bbox = $('#rs-view', w).checked ? [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] : null;
+          const where = $('#rs-where', w).value.trim() || '1=1';
+          dl.disabled = true; st.textContent = 'Downloading…';
+          try {
+            const li = dl.dataset.dl === '' ? info : await restJSON(lurl, token);
+            const { gj, truncated } = await restFeatures(lurl, li, { bbox, where, token }, n => { st.textContent = `Downloading… ${n} features`; });
+            if (!gj.features.length) { st.textContent = 'No features found' + (bbox ? ' in this map view – zoom out or untick “Only what is in the current map view”.' : '.'); dl.disabled = false; return; }
+            const ly = await addLayerFromGJ(dl.dataset.n, gj, lurl.replace(/^https?:\/\//, ''), { url: lurl, bbox, where, token: token ? 1 : 0 });
+            st.textContent = `Added “${ly.name}” – ${gj.features.length} feature${gj.features.length === 1 ? '' : 's'}${truncated ? ` (stopped at the server or app limit – zoom in to get the rest)` : ''}.`;
+            dl.disabled = false;
+          } catch (err) { st.innerHTML = `<span class="err">${esc(err.message)}</span>`; dl.disabled = false; }
+        }
+      });
+      if (startUrl) connect(startUrl);
+    }
+  });
+}
+
+/* shared by file import and REST: store a GeoJSON layer and draw it */
+async function addLayerFromGJ(name, gj, file, src) {
+  gj.features = gj.features.filter(f => f.geometry);
+  const ly = { id: uid(), name, gj, file, src, created: Date.now(), style: { color: COLORS[LAYERS.length % 8], weight: 3, fillOp: .15, useFile: true, label: '' } };
+  let s = 90, w = 180, n = -90, e = -180; eachCoord(gj, c => { s = Math.min(s, c[1]); n = Math.max(n, c[1]); w = Math.min(w, c[0]); e = Math.max(e, c[0]); });
+  ly.bounds = [[s, w], [n, e]]; ly.n = gj.features.length;
+  const pr = (gj.features[0] && gj.features[0].properties) || {}; ly.style.label = ['name', 'Name', 'NAME', 'label', 'LABEL'].find(k => pr[k] != null) || '';
+  await DB.put('layers', ly); await loadData(); drawImports(); if (route() === 'data') renderData();
+  return ly;
+}
+async function restRefresh(ly) {
+  const s = ly.src; if (!s || !s.url) return;
+  toast('Reloading from the server…');
+  try {
+    const info = await restJSON(s.url, s.token ? ST.restToken : '');
+    const { gj, truncated } = await restFeatures(s.url, info, { bbox: s.bbox, where: s.where, token: s.token ? ST.restToken : '' });
+    ly.gj = gj; ly.n = gj.features.length; await DB.put('layers', ly); await loadData(); drawImports(); if (route() === 'data') renderData();
+    toast(`${ly.name}: ${ly.n} features${truncated ? ' (limit reached)' : ''}`, 3500);
+  } catch (e) { toast('Reload failed: ' + e.message, 5000); }
+}
+
 /* Lost? – pages, settings, start-up */
 'use strict';
 const PAGES = ['map', 'compass', 'trip', 'data', 'more'];
@@ -3025,7 +3220,8 @@ function renderData() {
   }
   if (dataTab === 'lyrs') {
     host.innerHTML = `<label class="btn wide pri"><input type="file" id="imp-file" multiple hidden accept=".kml,.kmz,.gpx,.geojson,.json,.zip,.shp,.dbf,.prj,.cpg,.shx,.csv,.txt">${ICON.upload} Import KML, KMZ, shapefile, GPX, GeoJSON, CSV</label>
-      <p class="muted small">For a shapefile, choose the .shp, .dbf and .prj together, or a .zip that holds them.</p>` +
+      <p class="muted small">For a shapefile, choose the .shp, .dbf and .prj together, or a .zip that holds them.</p>
+      <button class="btn wide" id="rest-add">${ICON.plus} Add from an ArcGIS REST server</button>` +
       (LAYERS.map(l => `<div class="li"><i class="swatch" style="background:${(l.style && l.style.color) || '#f0f'}"></i><button class="li-main" data-l="${l.id}"><b>${esc(l.name)}</b><small>${l.n} features · ${esc(l.file || '')}</small></button><button class="ib" data-lv="${l.id}" aria-label="Show or hide">${l.hidden ? ICON.eyeoff : ICON.eye}</button></div>`).join('') || '');
   }
 }
@@ -3128,6 +3324,7 @@ function bind() {
     if (t) trackView(t.dataset.t);
     if (l) layerView(l.dataset.l);
     if (tv) { const x = TRACKS.find(q => q.id === tv.dataset.tv); x.hidden = !x.hidden; await DB.put('tracks', x); drawTracks(); renderData(); }
+    if (e.target.closest('#rest-add')) restDialog();
     if (lv) { const x = LAYERS.find(q => q.id === lv.dataset.lv); x.hidden = !x.hidden; await DB.put('layers', x); drawImports(); renderData(); }
   });
   $('#data-list').addEventListener('change', e => { if (e.target.id === 'imp-file') { importFiles(e.target.files); e.target.value = ''; } });

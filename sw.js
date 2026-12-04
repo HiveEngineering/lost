@@ -1,5 +1,5 @@
 /* Lost? service worker: app shell network-first; map tiles cache-first (kept for offline use) */
-const VER = 'lost-v0.2.0';
+const VER = 'lost-v0.3.0';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-32.png', './icon-180.png'];
 const TILES = 'lost-tiles-v1';
 const TILE_HOSTS = /tile\.opentopomap\.org|tile\.openstreetmap\.org|server\.arcgisonline\.com|services\.arcgisonline\.com|maps-cartes\.services\.geo\.ca|datacube\.services\.geo\.ca|egisp\.dfo-mpo\.gc\.ca|basemap\.nationalmap\.gov/;
@@ -22,7 +22,7 @@ self.addEventListener('fetch', e => {
     }
     return;
   }
-  if (req.destination === 'image' && TILE_HOSTS.test(url.hostname) && !/GetFeatureInfo/i.test(url.search)) {
+  if (req.destination === 'image' && (TILE_HOSTS.test(url.hostname) || /\/(MapServer|ImageServer)\/(export|exportImage|tile)\b/i.test(url.pathname)) && !/GetFeatureInfo/i.test(url.search)) {
     e.respondWith((async () => {
       const cache = await caches.open(TILES);
       const hit = await cache.match(req.url, { ignoreVary: true });
