@@ -1,0 +1,10 @@
+{
+  "appId": "ca.hiveeng.lost",
+  "appName": "Lost?",
+  "webDir": "www",
+  "backgroundColor": "#0F2A36",
+  "android": {
+    "useLegacyBridge": true,
+    "adjustMarginsForEdgeToEdge": "auto"
+  }
+}
