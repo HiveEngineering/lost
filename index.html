@@ -2921,7 +2921,10 @@ async function restoreAll(file) {
 
 /* Lost? – ArcGIS REST services: browse a server, show map services on the map, download feature layers */
 'use strict';
-const restUrl = u => String(u || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+/* accept any address copied from a REST page, e.g. …/MapServer/export?, …/FeatureServer/0/query, …/MapServer/legend */
+const restUrl = u => String(u || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '')
+  .replace(/\/(export|exportImage|query|identify|find|legend|layers|generateKml|kml(\/.*)?|tile(\/.*)?|tilemap(\/.*)?|info(\/.*)?|metadata|iteminfo)$/i, '').replace(/\/+$/, '');
+const scaleZoom = sc => Math.max(0, Math.ceil(Math.log2(591657527.59 / sc) - 1e-6));
 const tokQ = t => t ? '&token=' + encodeURIComponent(t) : '';
 async function restJSON(url, token) {
   const r = await fetchT(url + (url.includes('?') ? '&' : '?') + 'f=json' + tokQ(token), 20000);
@@ -3035,6 +3038,7 @@ function restDialog(startUrl) {
         const name = info.documentInfo && info.documentInfo.Title || info.mapName || info.name || info.serviceDescription || url.split('/').slice(-2, -1)[0];
         h += `<h3>${esc(String(name).slice(0, 80))}</h3>`;
         if (info.description || info.serviceDescription) h += `<p class="muted small">${esc(String(info.description || info.serviceDescription).replace(/<[^>]+>/g, ' ').slice(0, 300))}</p>`;
+        if (info.minScale > 0 && !isLayer) h += `<p class="muted small">This service only draws when zoomed in to 1:${Math.round(info.minScale).toLocaleString()} or closer (map zoom ${scaleZoom(info.minScale)}+).</p>`;
         if ((kind === 'MapServer' || kind === 'ImageServer') && !isLayer) h += `<button class="btn wide pri" id="rs-addmap">${ICON.map} Show this service on the map</button><p class="muted small">Adds it to the map layers list, as a base map or an overlay over aerials/topo. Map images you view are kept for offline use, and you can save an area under More → Offline maps.</p>`;
         let layers = [];
         if (isLayer) layers = [{ id: null, name: info.name, geometryType: info.geometryType, type: info.type }];
@@ -3061,7 +3065,8 @@ function restDialog(startUrl) {
           const nm = (info.documentInfo && info.documentInfo.Title) || info.mapName || info.name || url.split('/').slice(-2, -1)[0];
           const s = { id: uid(), name: String(nm).slice(0, 60), url, kind: svcKind(url), tiled, max, token, attr: info.copyrightText ? String(info.copyrightText).replace(/<[^>]+>/g, '').slice(0, 120) : nm };
           S.services = (S.services || []).concat([s]); S.over['svc_' + s.id] = true; saveSettings(); registerServices(); applyBase();
-          toast(`“${s.name}” added – it's on, as an overlay (Map layers to change)`, 4000);
+          const minZ = info.minScale > 0 ? scaleZoom(info.minScale) : 0;
+          toast(`“${s.name}” added as an overlay (Map layers to change).` + (minZ > map.getZoom() ? ` The server only draws it when zoomed in closer – zoom in ${minZ - map.getZoom()} more step${minZ - map.getZoom() > 1 ? 's' : ''}.` : ''), 6000);
         }
         if (dl) {
           const lurl = dl.dataset.dl === '' ? url : url + '/' + dl.dataset.dl, st = $('#rs-st', w);
