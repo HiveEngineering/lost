@@ -950,6 +950,10 @@ table.attr td{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:an
 </nav>
 <div id="pocket" hidden><div id="pk-info"></div><div class="hint">Press and hold anywhere to unlock</div></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<script>
+/* show start-up / runtime errors on screen so they can be reported */
+window.addEventListener('error', e => { const t = document.getElementById('toast'); if (!t) return; t.textContent = 'Error: ' + (e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : ''); t.style.background = '#b00020'; t.classList.add('on'); setTimeout(() => { t.classList.remove('on'); t.style.background = ''; }, 12000); });
+</script>
 <script>/* @preserve
  * Leaflet 1.9.4, a JS library for interactive maps. https://leafletjs.com
  * (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade
@@ -1354,7 +1358,10 @@ function promptBox(title, label, value = '', type = 'text') {
 async function deliverFile(name, data, mime) {
   const blob = data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' });
   if (NATIVE) return nativeDeliver(name, blob);
-  const file = new File([blob], name, { type: blob.type || mime });
+  return webDeliver(name, blob);
+}
+async function webDeliver(name, blob) {
+  const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
   const canShare = navigator.canShare && (() => { try { return navigator.canShare({ files: [file] }); } catch (e) { return false; } })();
   const v = await sheet('Export ' + name, `<p class="muted">${(blob.size / 1024).toFixed(1)} KB</p><p>Save it to the phone (Downloads), or share it to Drive, email, QField, etc.</p>`, {
     buttons: [canShare ? { label: 'Share…', value: 'share' } : null, { label: 'Save to phone', value: 'save', cls: 'pri' }].filter(Boolean)
@@ -1403,13 +1410,13 @@ const ICON = {
 /* Lost? – Android app (Capacitor) bridge. In the browser NATIVE is false and nothing here runs. */
 'use strict';
 const NATIVE = !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
-const NP = NATIVE ? {
-  geo: Capacitor.registerPlugin('BackgroundGeolocation'),
-  fs: Capacitor.registerPlugin('Filesystem'),
-  share: Capacitor.registerPlugin('Share'),
-  notif: Capacitor.registerPlugin('LocalNotifications'),
-  http: Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp
-} : null;
+/* Native plugins are exposed by Capacitor's bridge as Capacitor.Plugins.<Name> (no @capacitor/core bundle here) */
+function capPlugin(name) {
+  try { return (Capacitor.Plugins && Capacitor.Plugins[name]) || (typeof Capacitor.registerPlugin === 'function' ? Capacitor.registerPlugin(name) : null); }
+  catch (e) { console.error('plugin ' + name, e); return null; }
+}
+const NP = NATIVE ? { geo: capPlugin('BackgroundGeolocation'), fs: capPlugin('Filesystem'), share: capPlugin('Share'), notif: capPlugin('LocalNotifications'), http: capPlugin('CapacitorHttp') } : null;
+const NATIVE_GPS = !!(NP && NP.geo && typeof NP.geo.addWatcher === 'function');
 const APP = { build: 0, repo: '', version: '', update: null };
 
 /* ---------- native GPS: foreground watcher normally, background (foreground-service) watcher while recording ---------- */
@@ -1417,7 +1424,7 @@ const NW = { id: null, bg: null, chain: Promise.resolve(), told: false };
 function nativeWatch(bg, force) {
   NW.chain = NW.chain.then(async () => {
     if (NW.id && NW.bg === bg && !force) return;
-    if (bg) { try { const p = await NP.notif.checkPermissions(); if (p.display !== 'granted') await NP.notif.requestPermissions(); } catch (e) { } }
+    if (bg && NP.notif) { try { const p = await NP.notif.checkPermissions(); if (p.display !== 'granted') await NP.notif.requestPermissions(); } catch (e) { } }
     const opts = { requestPermissions: true, stale: false, distanceFilter: 0 };
     if (bg) { opts.backgroundTitle = 'Lost? is recording a track'; opts.backgroundMessage = 'Tap to open Lost?. Stop the track in the app to end recording.'; }
     const old = NW.id;
@@ -1445,6 +1452,7 @@ const nativeRecording = () => !!REC.id && !REC.paused;
 /* ---------- files out: save to Documents/Lost or share ---------- */
 function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); }); }
 async function nativeDeliver(name, blob) {
+  if (!NP.fs || !NP.share) return webDeliver(name, blob);
   const v = await sheet('Export ' + name, `<p class="muted">${(blob.size / 1024).toFixed(1)} KB</p><p>Save it in the phone's <b>Documents/Lost</b> folder, or share it to Drive, email, QField, etc.</p>`, {
     buttons: [{ label: 'Share…', value: 'share' }, { label: 'Save to phone', value: 'save', cls: 'pri' }]
   });
@@ -1914,7 +1922,7 @@ const GOTO = { t: null, arrived: false };
 
 /* ---------- position ---------- */
 function startGPS(force) {
-  if (NATIVE) { nativeWatch(nativeRecording(), force); return; }
+  if (NATIVE_GPS) { nativeWatch(nativeRecording(), force); return; }
   if (!('geolocation' in navigator)) { GPS.err = 'This browser has no GPS access'; renderStatus(); return; }
   if (GPS.watch != null) navigator.geolocation.clearWatch(GPS.watch);
   GPS.watch = navigator.geolocation.watchPosition(onFix, e => {
@@ -2103,7 +2111,7 @@ async function recStop() {
 /* ---------- keep screen on & pocket mode ---------- */
 let wl = null;
 async function wakeLock(on) {
-  if (NATIVE && on && $('#pocket').hidden) return; // the Android app records with the screen off
+  if (NATIVE_GPS && on && $('#pocket').hidden) return; // the Android app records with the screen off
   try {
     if (on && S.keepAwake && 'wakeLock' in navigator) { if (!wl) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } }
     else if (!on && wl) { await wl.release(); wl = null; }
@@ -2161,7 +2169,7 @@ function renderStatus() {
 }
 setInterval(() => { renderStatus(); if (REC.id) renderRec(); }, 2000);
 function renderRec() {
-  if (NATIVE) nativeWatch(nativeRecording());
+  if (NATIVE_GPS) nativeWatch(nativeRecording());
   const b = $('#b-rec'), info = $('#recinfo');
   document.body.classList.toggle('recording', !!REC.id && !REC.paused);
   document.body.classList.toggle('rec-paused', !!REC.id && REC.paused);
@@ -3143,7 +3151,7 @@ function bind() {
     if (id === 'm-expall') exportDialog({ tracks: TRACKS.filter(t => t.id !== REC.id).map(t => t.id), wpts: WPTS.map(w => w.id) });
     if (id === 'm-backup') backupAll();
     if (id === 'm-upd') checkUpdate(true);
-    if (id === 'm-appset' && NATIVE) NP.geo.openSettings();
+    if (id === 'm-appset' && NATIVE_GPS) NP.geo.openSettings();
     if (id === 'm-trip' && await confirmBox('Reset trip computer', 'Set the odometer, times, speeds and climb back to zero?', 'Reset')) resetTrip();
     if (id === 'm-install' && installEvt) { installEvt.prompt(); installEvt = null; renderMore(); }
     if (id === 'm-wipe' && await confirmBox('Delete all data', 'Delete every track, pin, photo and imported layer on this phone? Back up first if you need them. This cannot be undone.', 'Delete everything', true)) {
@@ -3172,7 +3180,7 @@ async function boot() {
   if (ST.rec) await recResume();
   renderRec(); showPage(); setFollow(true);
   startGPS(); startCompass();
-  if (NATIVE) nativeInit();
+  if (NATIVE) nativeInit().catch(e => console.error(e));
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').then(r => {
       r.addEventListener('updatefound', () => { const n = r.installing; n && n.addEventListener('statechange', () => { if (n.state === 'activated' && navigator.serviceWorker.controller) toast('Lost? was updated – reopen to use the new version', 5000); }); });
